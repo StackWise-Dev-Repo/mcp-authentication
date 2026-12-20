@@ -31,3 +31,8 @@ Type-check the project with `npm run server:typecheck` or build it with `npm run
 - MCP prompt: `product_catalog_assistant`
 
 Product updates made through the MCP tool can change a product's title and price.
+
+## Check skills 
+
+npx skills add StackWise-Dev-Repo/mcp-authentication --list
+npx skills add StackWise-Dev-Repo/mcp-authentication --skill product-catalog --skill product-category
