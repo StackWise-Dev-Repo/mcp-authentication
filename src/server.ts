@@ -19,10 +19,7 @@ const sqlite = new Database("src/database/auth.db");
 
 const app = express();
 
-app.all("/api/auth/*splat", (req, res) => {
-  req.url = req.originalUrl;
-  return toNodeHandler(auth)(req, res);
-});
+app.all("/api/auth/*splat", (req, res) => toNodeHandler(auth)(req, res));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -65,145 +62,6 @@ app.get("/.well-known/oauth-protected-resource", (req, res) => {
     authorization_servers: [`${baseUrl}/api/auth`],
     scopes_supported: ["openid", "profile", "email", "offline_access"],
   });
-});
-
-app.all("/mcp", async (req, res) => {
-  const baseUrl = process.env.BETTER_AUTH_URL!;
-
-  try {
-    const webReq = new Request(`${baseUrl}${req.originalUrl}`, {
-      method: req.method,
-      headers: req.headers as HeadersInit,
-    });
-
-    const payload = await verifyAccessTokenRequest(
-      requestToResourceInput(webReq),
-      {
-        jwksUrl: `${baseUrl}/api/auth/jwks`,
-        verifyOptions: {
-          issuer: `${baseUrl}/api/auth`,
-          audience: `${baseUrl}/mcp`,
-          typ: "at+jwt",
-          requiredClaims: ["azp"],
-        },
-      },
-    );
-
-    const dbUser = sqlite
-      .prepare("SELECT id, email, role FROM user WHERE id = ?")
-      .get(payload.sub) as
-      | { id: string; email: string; role: string }
-      | undefined;
-
-    if (!dbUser) {
-      return res.status(401).json({ error: "user_not_found" });
-    }
-
-    const server = createProductMCPServer(dbUser);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-
-    res.on("close", () => {
-      transport.close();
-      server.close();
-    });
-
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
-  } catch (error: any) {
-    console.error("MCP AUTH ERROR:", error);
-    res.setHeader(
-      "WWW-Authenticate",
-      `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`,
-    );
-    return res.status(401).json({
-      error: "unauthorized",
-      details: error?.message,
-    });
-  }
-});
-
-app.post("/auth/login", async (req, res) => {
-  if (!req.body) {
-    return res.status(400).json({
-      errorCode: "BAD_REQUEST",
-      error: "No body found in request.",
-    });
-  }
-  const { email, password } = req.body;
-  if (!email || !password) {
-    return res.status(422).json({
-      errorCode: "CREDENTIALS_NOT_FOUND",
-      error: "Missing email or password.",
-    });
-  }
-
-  try {
-    const headers = new Headers();
-    if (req.headers.cookie) headers.set("cookie", req.headers.cookie);
-    const result = await auth.api.signInEmail({
-      body: { email, password },
-      headers: headers,
-      returnHeaders: true,
-    });
-
-    if (!(result || result?.response || result?.response.user)) {
-      return res.status(400).json({
-        errorCode: "USER_NOT_FOUND",
-        error: `User not found for ${email}`,
-      });
-    }
-
-    const setCookie = result.headers?.get("set-cookie");
-    if (setCookie) {
-      res.setHeader("Set-Cookie", setCookie);
-    }
-
-    res.status(200).json({
-      success: true,
-      error: null,
-      data: {
-        email: result.response.user.email,
-        accessToken: result.response.token,
-        user: result.response.user,
-      },
-    });
-  } catch (error: any) {
-    return res.status(400).json({
-      errorCode: "USER_NOT_FOUND",
-      error: `User not found for ${email}: ${error.message}`,
-    });
-  }
-});
-
-app.post("/auth/signup", async (req, res) => {
-  const { name, email, password, role } = req.body;
-  try {
-    const result = await auth.api.signUpEmail({
-      body: {
-        name,
-        email,
-        password,
-        role,
-      },
-      headers: req.headers as HeadersInit,
-    });
-
-    res.status(200).json({
-      success: true,
-      error: null,
-      data: {
-        token: result.token,
-        user: result.user,
-      },
-    });
-  } catch (error: any) {
-    return res.status(400).json({
-      errorCode: "USER_NOT_CREATED",
-      error: "Error: " + error.message,
-    });
-  }
 });
 
 app.get("/auth/consent", async (req, res) => {
@@ -297,6 +155,147 @@ app.get("/auth/consent", async (req, res) => {
     </html>
   `);
 });
+
+app.all("/mcp", async (req, res) => {
+  const baseUrl = process.env.BETTER_AUTH_URL!;
+
+  try {
+    const webReq = new Request(`${baseUrl}${req.originalUrl}`, {
+      method: req.method,
+      headers: req.headers as HeadersInit,
+    });
+
+    const payload = await verifyAccessTokenRequest(
+      requestToResourceInput(webReq),
+      {
+        jwksUrl: `${baseUrl}/api/auth/jwks`,
+        verifyOptions: {
+          issuer: `${baseUrl}/api/auth`,
+          audience: `${baseUrl}/mcp`,
+          typ: "at+jwt",
+          requiredClaims: ["azp"],
+        },
+      },
+    );
+
+    const dbUser = sqlite
+      .prepare("SELECT id, email, role FROM user WHERE id = ?")
+      .get(payload.sub) as
+      | { id: string; email: string; role: string }
+      | undefined;
+
+    if (!dbUser) {
+      return res.status(401).json({ error: "user_not_found" });
+    }
+
+    const server = createProductMCPServer(dbUser);
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+
+    res.on("close", () => {
+      transport.close();
+      server.close();
+    });
+
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (error: any) {
+    console.error("MCP AUTH ERROR:", error);
+    res.setHeader(
+      "WWW-Authenticate",
+      `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`,
+    );
+    return res.status(401).json({
+      error: "unauthorized",
+      details: "unauthorized response",
+    });
+  }
+});
+
+app.post("/auth/login", async (req, res) => {
+  if (!req.body) {
+    return res.status(400).json({
+      errorCode: "BAD_REQUEST",
+      error: "No body found in request.",
+    });
+  }
+  const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(422).json({
+      errorCode: "CREDENTIALS_NOT_FOUND",
+      error: "Missing email or password.",
+    });
+  }
+
+  try {
+    const headers = new Headers();
+    if (req.headers.cookie) headers.set("cookie", req.headers.cookie);
+    const result = await auth.api.signInEmail({
+      body: { email, password },
+      headers: headers,
+      returnHeaders: true,
+    });
+
+    if (!(result || result?.response || result?.response.user)) {
+      return res.status(400).json({
+        errorCode: "USER_NOT_FOUND",
+        error: `User not found for ${email}`,
+      });
+    }
+
+    const setCookie = result.headers?.get("set-cookie");
+    if (setCookie) {
+      res.setHeader("Set-Cookie", setCookie);
+    }
+
+    res.status(200).json({
+      success: true,
+      error: null,
+      data: {
+        email: result.response.user.email,
+        accessToken: result.response.token,
+        user: result.response.user,
+      },
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      errorCode: "USER_NOT_FOUND",
+      error: `User not found for ${email}: ${error.message}`,
+    });
+  }
+});
+
+app.post("/auth/signup", async (req, res) => {
+  const { name, email, password, role } = req.body;
+  try {
+    const result = await auth.api.signUpEmail({
+      body: {
+        name,
+        email,
+        password,
+        role,
+      },
+      headers: req.headers as HeadersInit,
+    });
+
+    res.status(200).json({
+      success: true,
+      error: null,
+      data: {
+        token: result.token,
+        user: result.user,
+      },
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      errorCode: "USER_NOT_CREATED",
+      error: "Error: " + error.message,
+    });
+  }
+});
+  
+
 
 app.get("/api/products", async (req, res) => {
   const products = await import("./database/db.json", {

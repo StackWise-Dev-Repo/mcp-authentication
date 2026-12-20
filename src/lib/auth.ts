@@ -27,7 +27,7 @@ export const auth = betterAuth({
     mcp({
       consentPage: "/auth/consent",
       loginPage: "/auth/consent",
-      resource: process.env.HOST + "/mcp",
+      resource: process.env.BETTER_AUTH_URL + "/mcp",
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
     }),
